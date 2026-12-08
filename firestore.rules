@@ -1,0 +1,467 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Cloud Firestore
+// (Standard Edition) data structures for PanOrama:
+//
+// Collection: users
+// Document ID: {uid} (must match Firebase Auth request.auth.uid)
+// Fields:
+//   - uid: string (required, immutable, must equal {uid})
+//   - displayName: string (required, 1..100 chars)
+//   - email: string (required, empty or valid email <= 320 chars)
+//   - friendCode: string (required, immutable once set, 6..20 chars, ^PAN-[A-Z0-9]+$)
+//   - photoUrl: string (required, empty or http(s) URL <= 2048 chars)
+//   - updatedAt: timestamp (required, recent server timestamp)
+//
+// Collection: friend_requests
+// Document ID: {requestId} (canonical sorted pair: "{uidA}_{uidB}")
+// Fields:
+//   - pairIds: list of 2 distinct UID strings (required, immutable, 1..128 chars each)
+//   - fromUid: string (required, must be in pairIds, 1..128 chars)
+//   - fromName: string (required, 1..100 chars)
+//   - fromCode: string (required, 6..20 chars, ^PAN-[A-Z0-9]+$)
+//   - toUid: string (required, must be in pairIds, != fromUid, 1..128 chars)
+//   - toName: string (required, 1..100 chars)
+//   - toCode: string (required, 6..20 chars, ^PAN-[A-Z0-9]+$)
+//   - status: string (required, enum: 'pending' | 'accepted' | 'declined')
+//   - createdAt: timestamp (required, <= request.time)
+//   - updatedAt: timestamp (required, recent server timestamp)
+//
+// Collection: shared_widgets
+// Document ID: {sharedId} (Firestore auto-generated ID)
+// Fields:
+//   - sharedId: string (required, immutable, must equal {sharedId}, 1..128 chars)
+//   - ownerUid: string (required, immutable, must be in memberUids, 1..128 chars)
+//   - widgetType: string (required, immutable, enum: 'countdown' | 'habit' | 'water' | 'todo' | 'day_summary' | 'mood_quote')
+//   - title: string (required, 1..120 chars)
+//   - memberUids: list of UID strings (required, 1..50 items, contains ownerUid)
+//   - invitedUids: list of UID strings (required, 0..50 items)
+//   - memberNames: map<string, string> (required, <= 50 entries, keys subset of memberUids)
+//   - payloadJson: string (required, 2..32768 chars)
+//   - updatedByUid: string (required, 1..128 chars)
+//   - updatedByName: string (required, 1..100 chars)
+//   - createdAt: timestamp (required, immutable, <= request.time)
+//   - updatedAt: timestamp (required, <= request.time; recent when content/membership updated)
+//
+// Collection: shared_widget_invites
+// Document ID: {inviteId} (canonical composite ID: "{sharedId}_{toUid}")
+// Fields:
+//   - sharedId: string (required, immutable, references existing shared_widgets/{sharedId}, 1..128 chars)
+//   - widgetType: string (required, immutable, enum: 'countdown' | 'habit' | 'water' | 'todo' | 'day_summary' | 'mood_quote')
+//   - widgetTitle: string (required, 1..120 chars)
+//   - fromUid: string (required, 1..128 chars)
+//   - fromName: string (required, 1..100 chars)
+//   - toUid: string (required, immutable, != fromUid, 1..128 chars)
+//   - status: string (required, enum: 'pending' | 'accepted' | 'declined')
+//   - createdAt: timestamp (required, <= request.time)
+//   - updatedAt: timestamp (required, recent server timestamp)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if user owns the resource (for user-owned documents)
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify UID hasn't been tampered with on create
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == request.auth.uid;
+    }
+
+    // Ensure uid field is not modified on update
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+        request.resource.data.uid == resource.data.uid;
+    }
+
+    // Validate required fields exist
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only the allowed fields
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that the document hasn't changed in immutable fields
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate string length on a named field
+    function validStringValue(val, minLen, maxLen) {
+      return val is string &&
+        val.size() >= minLen &&
+        val.size() <= maxLen;
+    }
+
+    // Validate URL format (must start with https:// or http://)
+    function isValidUrl(url) {
+      return url is string &&
+        (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    // Validate email format
+    function isValidEmail(email) {
+      return email is string &&
+        email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    // Validate friend code format (e.g., PAN-ABCDE)
+    function isValidFriendCode(code) {
+      return validStringValue(code, 6, 20) &&
+        code.matches('^PAN-[A-Z0-9]+$');
+    }
+
+    // Validate that a timestamp is recent (within the last 5 minutes and not future)
+    function isRecent(time) {
+      return time is timestamp &&
+        time > request.time - duration.value(5, 'm') &&
+        time <= request.time;
+    }
+
+    // Validate shareable widgetType enum values (from WidgetType in AllWidgetsModels.kt)
+    function isValidShareableWidgetType(widgetType) {
+      return widgetType in [
+        'countdown',
+        'habit',
+        'water',
+        'todo',
+        'day_summary',
+        'mood_quote'
+      ];
+    }
+
+    // Check if a composite "{uidA}_{uidB}" document ID includes the authenticated user
+    function isUserInPairDocId(docId) {
+      let parts = docId.split('_');
+      return parts.size() == 2 &&
+        (parts[0] == request.auth.uid || parts[1] == request.auth.uid);
+    }
+
+    // Check if the authenticated user is a member of the referenced shared_widgets doc
+    function isWidgetMember(sharedId, uid) {
+      return exists(/databases/$(database)/documents/shared_widgets/$(sharedId)) &&
+        uid in get(/databases/$(database)/documents/shared_widgets/$(sharedId)).data.memberUids;
+    }
+
+    // Check if target user is in invitedUids of the referenced shared_widgets doc
+    function isUserInvitedToWidget(sharedId, uid) {
+      return exists(/databases/$(database)/documents/shared_widgets/$(sharedId)) &&
+        uid in get(/databases/$(database)/documents/shared_widgets/$(sharedId)).data.invitedUids;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    function isValidUserProfile(data, uid) {
+      let allowed = ['uid', 'displayName', 'email', 'friendCode', 'photoUrl', 'updatedAt'];
+      return hasRequiredFields(allowed) &&
+        hasOnlyAllowedFields(allowed) &&
+        validStringValue(data.uid, 1, 128) &&
+        data.uid == uid &&
+        validStringValue(data.displayName, 1, 100) &&
+        data.email is string &&
+        data.email.size() <= 320 &&
+        (data.email == '' || isValidEmail(data.email)) &&
+        isValidFriendCode(data.friendCode) &&
+        data.photoUrl is string &&
+        data.photoUrl.size() <= 2048 &&
+        (data.photoUrl == '' || isValidUrl(data.photoUrl)) &&
+        isRecent(data.updatedAt);
+    }
+
+    function isValidFriendRequest(data, requestId) {
+      let allowed = [
+        'pairIds', 'fromUid', 'fromName', 'fromCode',
+        'toUid', 'toName', 'toCode', 'status', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(allowed) &&
+        hasOnlyAllowedFields(allowed) &&
+        data.pairIds is list &&
+        data.pairIds.size() == 2 &&
+        validStringValue(data.pairIds[0], 1, 128) &&
+        validStringValue(data.pairIds[1], 1, 128) &&
+        data.pairIds[0] != data.pairIds[1] &&
+        requestId == data.pairIds[0] + '_' + data.pairIds[1] &&
+        validStringValue(data.fromUid, 1, 128) &&
+        validStringValue(data.toUid, 1, 128) &&
+        data.fromUid != data.toUid &&
+        data.fromUid in data.pairIds &&
+        data.toUid in data.pairIds &&
+        validStringValue(data.fromName, 1, 100) &&
+        validStringValue(data.toName, 1, 100) &&
+        isValidFriendCode(data.fromCode) &&
+        isValidFriendCode(data.toCode) &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        isRecent(data.updatedAt);
+    }
+
+    function isValidSharedWidget(data, sharedId) {
+      let allowed = [
+        'sharedId', 'ownerUid', 'widgetType', 'title',
+        'memberUids', 'invitedUids', 'memberNames', 'payloadJson',
+        'updatedByUid', 'updatedByName', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(allowed) &&
+        hasOnlyAllowedFields(allowed) &&
+        validStringValue(data.sharedId, 1, 128) &&
+        data.sharedId == sharedId &&
+        validStringValue(data.ownerUid, 1, 128) &&
+        isValidShareableWidgetType(data.widgetType) &&
+        validStringValue(data.title, 1, 120) &&
+        data.memberUids is list &&
+        data.memberUids.size() >= 1 &&
+        data.memberUids.size() <= 50 &&
+        data.ownerUid in data.memberUids &&
+        data.invitedUids is list &&
+        data.invitedUids.size() <= 50 &&
+        data.memberNames is map &&
+        data.memberNames.size() <= 50 &&
+        data.memberNames.keys().hasOnly(data.memberUids) &&
+        validStringValue(data.payloadJson, 2, 32768) &&
+        validStringValue(data.updatedByUid, 1, 128) &&
+        validStringValue(data.updatedByName, 1, 100) &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        data.updatedAt is timestamp &&
+        data.updatedAt <= request.time;
+    }
+
+    function isValidWidgetInvite(data, inviteId) {
+      let allowed = [
+        'sharedId', 'widgetType', 'widgetTitle',
+        'fromUid', 'fromName', 'toUid', 'status', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(allowed) &&
+        hasOnlyAllowedFields(allowed) &&
+        validStringValue(data.sharedId, 1, 128) &&
+        isValidShareableWidgetType(data.widgetType) &&
+        validStringValue(data.widgetTitle, 1, 120) &&
+        validStringValue(data.fromUid, 1, 128) &&
+        validStringValue(data.fromName, 1, 100) &&
+        validStringValue(data.toUid, 1, 128) &&
+        data.fromUid != data.toUid &&
+        inviteId == data.sharedId + '_' + data.toUid &&
+        data.status in ['pending', 'accepted', 'declined'] &&
+        data.createdAt is timestamp &&
+        data.createdAt <= request.time &&
+        isRecent(data.updatedAt);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Users collection:
+    // - Owner can read their own profile via get()
+    // - Authenticated users can run limit(1) lookup queries (by email or friendCode)
+    //   without allowing bulk scraping of user records
+    // - Only owner can create/update their own profile; deletes forbidden
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if isAuthenticated() &&
+        request.query.limit is int &&
+        request.query.limit == 1;
+
+      allow create: if isOwner(uid) &&
+        uidUnchanged() &&
+        isValidUserProfile(request.resource.data, uid);
+
+      allow update: if isOwner(uid) &&
+        uidNotModified() &&
+        areImmutableFieldsUnchanged(['uid']) &&
+        (!('friendCode' in resource.data) || request.resource.data.friendCode == resource.data.friendCode) &&
+        isValidUserProfile(request.resource.data, uid);
+
+      allow delete: if false;
+    }
+
+    // Friend Requests collection:
+    // - Only pair members can read existing requests or check non-existent canonical pair docs
+    // - Only sender (fromUid in pairIds) can create with status 'pending'
+    // - Recipient (toUid) can accept/decline a 'pending' request;
+    //   a pair member can re-send a 'declined' request back to 'pending'
+    match /friend_requests/{requestId} {
+      allow get: if isAuthenticated() && (
+        (resource == null && isUserInPairDocId(requestId)) ||
+        (resource != null && request.auth.uid in resource.data.pairIds)
+      );
+      allow list: if isAuthenticated() &&
+        request.auth.uid in resource.data.pairIds;
+
+      allow create: if isAuthenticated() &&
+        request.auth.uid == request.resource.data.fromUid &&
+        request.auth.uid in request.resource.data.pairIds &&
+        request.resource.data.status == 'pending' &&
+        isRecent(request.resource.data.createdAt) &&
+        isValidFriendRequest(request.resource.data, requestId);
+
+      allow update: if isAuthenticated() &&
+        request.auth.uid in resource.data.pairIds &&
+        areImmutableFieldsUnchanged(['pairIds']) &&
+        isValidFriendRequest(request.resource.data, requestId) &&
+        (
+          // (a) Recipient accepts or declines a pending request
+          (
+            resource.data.status == 'pending' &&
+            request.auth.uid == resource.data.toUid &&
+            request.resource.data.status in ['accepted', 'declined'] &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // (b) Either member of the pair re-sends a declined request
+          (
+            resource.data.status == 'declined' &&
+            request.auth.uid == request.resource.data.fromUid &&
+            request.resource.data.status == 'pending' &&
+            (
+              request.resource.data.createdAt == resource.data.createdAt ||
+              isRecent(request.resource.data.createdAt)
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Shared Widgets collection:
+    // - Readable by members or invited users
+    // - Created by ownerUid (starting as sole member in memberUids)
+    // - Updated either by an existing member (content or adding invitedUids)
+    //   or by an invited user accepting their own invite
+    match /shared_widgets/{sharedId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid in resource.data.memberUids ||
+        request.auth.uid in resource.data.invitedUids
+      );
+
+      allow create: if isAuthenticated() &&
+        request.auth.uid == request.resource.data.ownerUid &&
+        request.auth.uid == request.resource.data.updatedByUid &&
+        request.resource.data.memberUids.hasOnly([request.auth.uid]) &&
+        validStringValue(request.resource.data.memberNames[request.auth.uid], 1, 100) &&
+        isRecent(request.resource.data.createdAt) &&
+        isRecent(request.resource.data.updatedAt) &&
+        isValidSharedWidget(request.resource.data, sharedId);
+
+      allow update: if isAuthenticated() &&
+        areImmutableFieldsUnchanged(['sharedId', 'ownerUid', 'widgetType', 'createdAt']) &&
+        isValidSharedWidget(request.resource.data, sharedId) &&
+        (
+          // (a) Existing member updates widget payload/title or invites additional friends
+          (
+            request.auth.uid in resource.data.memberUids &&
+            areImmutableFieldsUnchanged(['memberUids', 'memberNames']) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title', 'payloadJson', 'updatedByUid', 'updatedByName', 'updatedAt', 'invitedUids'
+            ]) &&
+            request.resource.data.invitedUids.hasAll(resource.data.invitedUids) &&
+            (
+              !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+                'title', 'payloadJson', 'updatedByUid', 'updatedByName', 'updatedAt'
+              ]) ||
+              (
+                request.resource.data.updatedByUid == request.auth.uid &&
+                isRecent(request.resource.data.updatedAt)
+              )
+            )
+          ) ||
+          // (b) Invited user accepts the invite (adds only self to memberUids, removes only self from invitedUids)
+          (
+            request.auth.uid in resource.data.invitedUids &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'memberUids', 'invitedUids', 'memberNames', 'updatedAt'
+            ]) &&
+            request.resource.data.memberUids.toSet() ==
+              resource.data.memberUids.toSet().union([request.auth.uid].toSet()) &&
+            request.resource.data.memberUids.size() <= resource.data.memberUids.size() + 1 &&
+            request.resource.data.invitedUids.toSet() ==
+              resource.data.invitedUids.toSet().difference([request.auth.uid].toSet()) &&
+            request.resource.data.invitedUids.size() <= resource.data.invitedUids.size() &&
+            !(request.auth.uid in request.resource.data.invitedUids) &&
+            request.resource.data.memberNames.diff(resource.data.memberNames).affectedKeys().hasOnly([request.auth.uid]) &&
+            validStringValue(request.resource.data.memberNames[request.auth.uid], 1, 100) &&
+            isRecent(request.resource.data.updatedAt)
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Shared Widget Invites collection:
+    // - Readable by recipient (toUid) or sender (fromUid)
+    // - Created by a current member of shared_widgets/{sharedId} for an invited friend with status 'pending'
+    // - Updated either by recipient (toUid) to accept/decline pending invite,
+    //   or by sender/member to re-invite cleanly back to 'pending'
+    match /shared_widget_invites/{inviteId} {
+      allow read: if isAuthenticated() && (
+        request.auth.uid == resource.data.toUid ||
+        request.auth.uid == resource.data.fromUid
+      );
+
+      allow create: if isAuthenticated() &&
+        request.auth.uid == request.resource.data.fromUid &&
+        request.resource.data.status == 'pending' &&
+        isRecent(request.resource.data.createdAt) &&
+        isWidgetMember(request.resource.data.sharedId, request.auth.uid) &&
+        isUserInvitedToWidget(request.resource.data.sharedId, request.resource.data.toUid) &&
+        isValidWidgetInvite(request.resource.data, inviteId);
+
+      allow update: if isAuthenticated() &&
+        areImmutableFieldsUnchanged(['sharedId', 'widgetType', 'toUid']) &&
+        isValidWidgetInvite(request.resource.data, inviteId) &&
+        (
+          // (a) Recipient accepts or declines a pending invite
+          (
+            request.auth.uid == resource.data.toUid &&
+            resource.data.status == 'pending' &&
+            request.resource.data.status in ['accepted', 'declined'] &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          // (b) Sender (or current widget member) re-invites the target user cleanly
+          (
+            (
+              request.auth.uid == resource.data.fromUid ||
+              isWidgetMember(resource.data.sharedId, request.auth.uid)
+            ) &&
+            request.auth.uid == request.resource.data.fromUid &&
+            request.resource.data.status == 'pending' &&
+            isWidgetMember(request.resource.data.sharedId, request.auth.uid) &&
+            isUserInvitedToWidget(request.resource.data.sharedId, request.resource.data.toUid) &&
+            (
+              request.resource.data.createdAt == resource.data.createdAt ||
+              isRecent(request.resource.data.createdAt)
+            )
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // Explicit default deny for any other paths or subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

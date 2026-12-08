@@ -1,0 +1,20 @@
+# Gradle & Kotlin caches
+.gradle/
+.kotlin/
+build/
+**/build/
+
+# Local SDK path & IDE files
+local.properties
+.idea/
+*.iml
+.cxx/
+captures/
+*.hprof
+
+# Keystores & local Firebase cache
+*.jks
+*.keystore
+.firebase/
+firebase-debug.log
+firestore-debug.log

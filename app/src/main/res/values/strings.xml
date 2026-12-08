@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PanOrama</string>
+    <string name="countdown_widget_name">Contador de Días</string>
+    <string name="countdown_widget_description">Cuenta los días restantes para tu próximo evento con colores o imagen de fondo.</string>
+    <string name="habit_widget_name">Hábito Diario</string>
+    <string name="habit_widget_description">Lleva tu racha y marca tu hábito desde la pantalla de inicio.</string>
+    <string name="water_widget_name">Control de Agua</string>
+    <string name="water_widget_description">Registra tus vasos de agua con botones rápidos.</string>
+    <string name="pomodoro_widget_name">Pomodoro Rápido</string>
+    <string name="pomodoro_widget_description">Temporizador de enfoque directo en tu escritorio.</string>
+    <string name="todo_widget_name">Lista de Tareas</string>
+    <string name="todo_widget_description">Marca tus pendientes sin abrir la aplicación.</string>
+    <string name="day_summary_widget_name">Mi Día</string>
+    <string name="day_summary_widget_description">Tu resumen personal de clima y próxima cita.</string>
+    <string name="device_status_widget_name">Estado del Equipo</string>
+    <string name="device_status_widget_description">Batería y almacenamiento libre en formato compacto.</string>
+    <string name="mood_quote_widget_name">Frase &amp; Ánimo</string>
+    <string name="mood_quote_widget_description">Tu frase favorita y selector rápido de estado de ánimo.</string>
+</resources>

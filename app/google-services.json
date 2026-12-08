@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "848995879961",
+    "project_id": "panorama-widgets-d3479",
+    "storage_bucket": "panorama-widgets-d3479.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:848995879961:android:1c8eb0aa351a99fa27ee88",
+        "android_client_info": {
+          "package_name": "com.panorama.widgets"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "848995879961-r9l5usg1ap81f6tij50sblsra3ahc03r.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.panorama.widgets",
+            "certificate_hash": "ba74768dbfb1fa792f595973ae774a12fcd95451"
+          }
+        },
+        {
+          "client_id": "848995879961-r9r42hdf5m9l0ahoq4a4pg77loh52c3e.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCi5Nr0yYgVhBa9p2TyepaA4Zn-bgfv9rw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "848995879961-r9r42hdf5m9l0ahoq4a4pg77loh52c3e.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
