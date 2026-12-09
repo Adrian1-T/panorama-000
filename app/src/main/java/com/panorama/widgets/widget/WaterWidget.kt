@@ -51,7 +51,7 @@ class WaterWidget : GlanceAppWidget() {
         val repo = WidgetsRepository(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(0)
         val initial = repo.getSnapshot(appWidgetId)
-        val clickAction = openWidgetConfigAction(context, WidgetType.WATER, appWidgetId)
+        val clickAction = openWidgetHistoryAction(context, WidgetType.WATER, appWidgetId)
         provideContent {
             val state by repo.stateFlowForWidget(appWidgetId).collectAsState(initial = initial)
             WaterGlanceContent(state.water, clickAction)

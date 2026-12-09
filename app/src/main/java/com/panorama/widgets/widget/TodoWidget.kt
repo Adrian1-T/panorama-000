@@ -53,7 +53,7 @@ class TodoWidget : GlanceAppWidget() {
         val repo = WidgetsRepository(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(0)
         val initial = repo.getSnapshot(appWidgetId)
-        val clickAction = openWidgetConfigAction(context, WidgetType.TODO, appWidgetId)
+        val clickAction = openWidgetHistoryAction(context, WidgetType.TODO, appWidgetId)
         provideContent {
             val state by repo.stateFlowForWidget(appWidgetId).collectAsState(initial = initial)
             TodoGlanceContent(state.todo, clickAction)

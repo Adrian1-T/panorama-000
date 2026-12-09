@@ -33,6 +33,14 @@ fun openWidgetConfigAction(context: Context, type: WidgetType, appWidgetId: Int)
     return actionStartActivity(intent)
 }
 
+fun openWidgetHistoryAction(context: Context, type: WidgetType, appWidgetId: Int): Action {
+    val intent = Intent(context, MainActivity::class.java).apply {
+        data = Uri.parse("panorama://history/${type.id}/$appWidgetId")
+        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+    }
+    return actionStartActivity(intent)
+}
+
 @Composable
 fun GlanceStyledContainer(
     style: WidgetStyleConfig,

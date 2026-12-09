@@ -52,7 +52,7 @@ class MoodQuoteWidget : GlanceAppWidget() {
         val repo = WidgetsRepository(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(0)
         val initial = repo.getSnapshot(appWidgetId)
-        val clickAction = openWidgetConfigAction(context, WidgetType.MOOD_QUOTE, appWidgetId)
+        val clickAction = openWidgetHistoryAction(context, WidgetType.MOOD_QUOTE, appWidgetId)
         provideContent {
             val state by repo.stateFlowForWidget(appWidgetId).collectAsState(initial = initial)
             MoodQuoteGlanceContent(state.moodQuote, clickAction)
@@ -89,7 +89,7 @@ private fun MoodQuoteGlanceContent(config: MoodQuoteConfig, clickAction: Action)
     val textColor = style.effectiveTextColor()
     val accentColor = style.effectiveAccentColor()
 
-    GlanceStyledContainer(style = style, enableRootClick = false) {
+    GlanceStyledContainer(style = style, enableRootClick = true, rootClickAction = clickAction) {
         Row(
             modifier = GlanceModifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically

@@ -1,14 +1,20 @@
 package com.panorama.widgets.ui.theme
 
+import android.os.Build
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.panorama.widgets.data.AppAccentPreset
 import com.panorama.widgets.data.AppSettings
 
 object PanoramaColors {
@@ -37,14 +43,23 @@ fun PanoramaTheme(
     appSettings: AppSettings = AppSettings(),
     content: @Composable () -> Unit
 ) {
-    val mode = appSettings.themeMode
+    val systemDark = isSystemInDarkTheme()
+    val mode = appSettings.themeMode.effectiveMode(systemDark)
     val accent = appSettings.accentPreset
+    val context = LocalContext.current
+    val useDynamicAccent = accent == AppAccentPreset.SYSTEM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val dynamicScheme = if (useDynamicAccent) {
+        if (mode.isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    } else {
+        null
+    }
+
     val colorScheme = if (mode.isDark) {
         darkColorScheme(
-            primary = accent.primaryDark,
-            onPrimary = Color(0xFF140D20),
-            primaryContainer = accent.containerDark,
-            onPrimaryContainer = mode.onBackground,
+            primary = dynamicScheme?.primary ?: accent.primaryDark,
+            onPrimary = dynamicScheme?.onPrimary ?: Color(0xFF140D20),
+            primaryContainer = dynamicScheme?.primaryContainer ?: accent.containerDark,
+            onPrimaryContainer = dynamicScheme?.onPrimaryContainer ?: mode.onBackground,
             background = mode.background,
             onBackground = mode.onBackground,
             surface = mode.surface,
@@ -55,10 +70,10 @@ fun PanoramaTheme(
         )
     } else {
         lightColorScheme(
-            primary = accent.primaryLight,
-            onPrimary = Color.White,
-            primaryContainer = accent.containerLight,
-            onPrimaryContainer = mode.onBackground,
+            primary = dynamicScheme?.primary ?: accent.primaryLight,
+            onPrimary = dynamicScheme?.onPrimary ?: Color.White,
+            primaryContainer = dynamicScheme?.primaryContainer ?: accent.containerLight,
+            onPrimaryContainer = dynamicScheme?.onPrimaryContainer ?: mode.onBackground,
             background = mode.background,
             onBackground = mode.onBackground,
             surface = mode.surface,

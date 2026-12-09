@@ -46,7 +46,7 @@ class CountdownWidget : GlanceAppWidget() {
         val repo = WidgetsRepository(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(0)
         val initial = repo.getSnapshot(appWidgetId)
-        val clickAction = openWidgetConfigAction(context, WidgetType.COUNTDOWN, appWidgetId)
+        val clickAction = openWidgetHistoryAction(context, WidgetType.COUNTDOWN, appWidgetId)
         provideContent {
             val state by repo.stateFlowForWidget(appWidgetId).collectAsState(initial = initial)
             CountdownGlanceContent(state.countdown, clickAction)

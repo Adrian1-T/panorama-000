@@ -4,11 +4,11 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Flor / hoja de cerezo morada estilizada -->
     <path
-        android:fillColor="#7C4DFF"
-        android:pathData="M54,28 C61,28 65,37 59,45 C69,43 76,51 71,59 C75,67 67,75 59,70 C59,79 49,79 49,70 C41,75 33,67 37,59 C32,51 39,43 49,45 C43,37 47,28 54,28 Z" />
+        android:fillColor="#B793F3"
+        android:pathData="M39.01,32.86 A16.20,16.20 0 0,1 68.99,32.86 A16.20,16.20 0 0,1 78.26,61.38 A16.20,16.20 0 0,1 54.00,79.01 A16.20,16.20 0 0,1 29.74,61.38 A16.20,16.20 0 0,1 39.01,32.86 Z" />
     <path
-        android:fillColor="#E9D8FD"
-        android:pathData="M54,48 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+        android:fillColor="#FDFBFC"
+        android:fillType="evenOdd"
+        android:pathData="M41.40,80.91 L41.40,52.50 A12.60,12.60 0 1,1 46.80,62.84 L46.80,81.38 A16.20,16.20 0 0,1 41.40,80.91 Z M46.80,52.50 A7.20,7.20 0 1,0 61.20,52.50 A7.20,7.20 0 1,0 46.80,52.50 Z" />
 </vector>

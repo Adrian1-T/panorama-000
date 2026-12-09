@@ -49,7 +49,7 @@ class HabitWidget : GlanceAppWidget() {
         val repo = WidgetsRepository(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(0)
         val initial = repo.getSnapshot(appWidgetId)
-        val clickAction = openWidgetConfigAction(context, WidgetType.HABIT, appWidgetId)
+        val clickAction = openWidgetHistoryAction(context, WidgetType.HABIT, appWidgetId)
         provideContent {
             val state by repo.stateFlowForWidget(appWidgetId).collectAsState(initial = initial)
             HabitGlanceContent(state.habit, clickAction)

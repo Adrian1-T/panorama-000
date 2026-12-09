@@ -52,7 +52,7 @@ class DaySummaryWidget : GlanceAppWidget() {
         val repo = WidgetsRepository(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(0)
         val initial = repo.getSnapshot(appWidgetId)
-        val clickAction = openWidgetConfigAction(context, WidgetType.DAY_SUMMARY, appWidgetId)
+        val clickAction = openWidgetHistoryAction(context, WidgetType.DAY_SUMMARY, appWidgetId)
         provideContent {
             val state by repo.stateFlowForWidget(appWidgetId).collectAsState(initial = initial)
             DaySummaryGlanceContent(state.daySummary, clickAction)

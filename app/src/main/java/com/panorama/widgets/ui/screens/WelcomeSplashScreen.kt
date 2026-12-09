@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,7 +63,7 @@ fun WelcomeSplashScreen(
     var showEntryCard by remember { mutableStateOf(false) }
 
     val colors = MaterialTheme.colorScheme
-    val isDark = appSettings.themeMode.isDark
+    val isDark = appSettings.themeMode.resolvedIsDark(isSystemInDarkTheme())
 
     LaunchedEffect(Unit) {
         delay(150)

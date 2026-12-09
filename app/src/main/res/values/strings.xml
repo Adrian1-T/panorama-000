@@ -17,4 +17,20 @@
     <string name="device_status_widget_description">Batería y almacenamiento libre en formato compacto.</string>
     <string name="mood_quote_widget_name">Frase &amp; Ánimo</string>
     <string name="mood_quote_widget_description">Tu frase favorita y selector rápido de estado de ánimo.</string>
+    <string name="group_mood_widget_name">Ánimo en Grupo</string>
+    <string name="group_mood_widget_description">Mira el estado de ánimo kawaii de tus amigos en tiempo real.</string>
+    <string name="group_note_widget_name">Nota / Pizarrón</string>
+    <string name="group_note_widget_description">Deja notitas rápidas para tus amigos con historial por persona.</string>
+    <string name="group_list_widget_name">Lista Compartida</string>
+    <string name="group_list_widget_description">Lista compartida de tareas o súper para marcar en grupo.</string>
+    <string name="group_goal_widget_name">Reto / Meta en Grupo</string>
+    <string name="group_goal_widget_description">Avancen juntos hacia una meta compartida.</string>
+    <string name="sleep_widget_name">Control de Sueño</string>
+    <string name="sleep_widget_description">Registra tus horas de sueño, pausas nocturnas y desvelos.</string>
+    <string name="memory_gallery_widget_name">Galería de Recuerdos</string>
+    <string name="memory_gallery_widget_description">Fotos con marco Polaroid, fecha y nota personal o compartida.</string>
+    <string name="group_ping_widget_name">Ping / Toque Rápido</string>
+    <string name="group_ping_widget_description">Envía vibración y mini efectos a tus amigos al instante.</string>
+    <string name="group_question_widget_name">Pregunta del Día</string>
+    <string name="group_question_widget_description">Una pregunta diaria diferente con respuestas del grupo.</string>
 </resources>

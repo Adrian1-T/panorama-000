@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,7 +27,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -39,20 +44,30 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.panorama.widgets.BuildConfig
 import com.panorama.widgets.data.AppAccentPreset
+import com.panorama.widgets.data.AppIconManager
 import com.panorama.widgets.data.AppSettings
 import com.panorama.widgets.data.AppThemeMode
 import com.panorama.widgets.data.reminder.DailyReminderWorker
+import com.panorama.widgets.data.update.AppUpdateManager
+import com.panorama.widgets.data.update.AvailableAppUpdate
+import com.panorama.widgets.data.update.UpdateCheckResult
+import com.panorama.widgets.ui.components.AppUpdateDialog
 import kotlinx.coroutines.launch
 
 @Composable
@@ -64,7 +79,11 @@ fun AppSettingsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
+    val isDark = settings.themeMode.resolvedIsDark(isSystemInDarkTheme())
     val snackbarHostState = remember { SnackbarHostState() }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<AvailableAppUpdate?>(null) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -140,17 +159,28 @@ fun AppSettingsScreen(
                     ) {
                         AppThemeMode.entries.forEach { mode ->
                             val selected = settings.themeMode == mode
+                            val previewBgBrush = if (mode == AppThemeMode.SYSTEM) {
+                                Brush.horizontalGradient(listOf(Color(0xFFF6F2FC), Color(0xFF13101B)))
+                            } else {
+                                Brush.horizontalGradient(listOf(mode.background, mode.background))
+                            }
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 modifier = Modifier.clickable {
-                                    scope.launch { onSaveSettings(settings.copy(themeMode = mode)) }
+                                    scope.launch {
+                                        val updated = settings.copy(themeMode = mode)
+                                        onSaveSettings(updated)
+                                        if (updated.syncLauncherIconWithTheme) {
+                                            AppIconManager.syncIcon(context, updated)
+                                        }
+                                    }
                                 }
                             ) {
                                 Box(
                                     modifier = Modifier
                                         .size(width = 66.dp, height = 46.dp)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .background(mode.background)
+                                        .background(previewBgBrush)
                                         .border(
                                             width = if (selected) 3.dp else 1.5.dp,
                                             color = if (selected) colors.primary else mode.onSurfaceVariant.copy(alpha = 0.35f),
@@ -162,7 +192,9 @@ fun AppSettingsScreen(
                                         modifier = Modifier
                                             .size(width = 34.dp, height = 18.dp)
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(mode.surface),
+                                            .background(
+                                                if (mode == AppThemeMode.SYSTEM) colors.surface else mode.surface
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (selected) {
@@ -188,7 +220,7 @@ fun AppSettingsScreen(
                 }
             }
 
-            // Color principal de la app (solo bolitas de colores)
+            // Color principal de la app (solo bolitas de colores + opcional Sistema)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(22.dp),
@@ -205,33 +237,115 @@ fun AppSettingsScreen(
                     ) {
                         AppAccentPreset.entries.forEach { preset ->
                             val selected = settings.accentPreset == preset
-                            val swatchColor = if (settings.themeMode.isDark) preset.primaryDark else preset.primaryLight
-                            Box(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(swatchColor)
-                                    .border(
-                                        width = if (selected) 3.dp else 0.dp,
-                                        color = colors.onBackground,
-                                        shape = CircleShape
+                            val swatchColor = if (isDark) preset.primaryDark else preset.primaryLight
+                            val swatchBrush = if (preset == AppAccentPreset.SYSTEM) {
+                                Brush.sweepGradient(
+                                    listOf(
+                                        Color(0xFF7743DB),
+                                        Color(0xFFD81B60),
+                                        Color(0xFF1A65B0),
+                                        Color(0xFF2A6B3D),
+                                        Color(0xFF7743DB)
                                     )
-                                    .clickable {
-                                        scope.launch { onSaveSettings(settings.copy(accentPreset = preset)) }
-                                    },
-                                contentAlignment = Alignment.Center
+                                )
+                            } else {
+                                Brush.linearGradient(listOf(swatchColor, swatchColor))
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable {
+                                    scope.launch {
+                                        val updated = settings.copy(accentPreset = preset)
+                                        onSaveSettings(updated)
+                                        if (updated.syncLauncherIconWithTheme) {
+                                            AppIconManager.syncIcon(context, updated)
+                                        }
+                                    }
+                                }
                             ) {
-                                if (selected) {
-                                    Icon(
-                                        Icons.Rounded.Check,
-                                        null,
-                                        tint = if (settings.themeMode.isDark) Color.Black else Color.White,
-                                        modifier = Modifier.size(18.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchBrush)
+                                        .border(
+                                            width = if (selected) 3.dp else 0.dp,
+                                            color = colors.onBackground,
+                                            shape = CircleShape
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            Icons.Rounded.Check,
+                                            null,
+                                            tint = if (preset == AppAccentPreset.SYSTEM) Color.White else if (isDark) Color.Black else Color.White,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    } else if (preset == AppAccentPreset.SYSTEM) {
+                                        Icon(
+                                            Icons.Rounded.AutoAwesome,
+                                            null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                if (preset == AppAccentPreset.SYSTEM) {
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                        color = colors.onSurfaceVariant
                                     )
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            // Sincronizar ícono del escritorio con el tema (opcional)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = colors.surface
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            "Ícono igual al tema",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = colors.onSurface
+                        )
+                        Text(
+                            "Cambia el logo de tu pantalla de inicio según claro/oscuro y color elegido (Android puede tardar unos segundos).",
+                            fontSize = 11.5.sp,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = settings.syncLauncherIconWithTheme,
+                        onCheckedChange = { sync ->
+                            scope.launch {
+                                val updated = settings.copy(syncLauncherIconWithTheme = sync)
+                                onSaveSettings(updated)
+                                AppIconManager.syncIcon(context, updated)
+                                snackbarHostState.showSnackbar(
+                                    if (sync) "Ícono actualizado según tu tema (puede tardar unos segundos en verse)"
+                                    else "Ícono morado clásico restaurado"
+                                )
+                            }
+                        }
+                    )
                 }
             }
 
@@ -351,8 +465,98 @@ fun AppSettingsScreen(
                 }
             }
 
+            // Buscar actualizaciones en GitHub
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(22.dp),
+                color = colors.surface
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Actualizaciones",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                "Versión actual: v${BuildConfig.VERSION_NAME}",
+                                fontSize = 11.5.sp,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
+                        Button(
+                            enabled = !checkingUpdate,
+                            onClick = {
+                                checkingUpdate = true
+                                updateStatusText = null
+                                scope.launch {
+                                    when (val res = AppUpdateManager.checkForUpdate()) {
+                                        is UpdateCheckResult.UpdateAvailable -> {
+                                            availableUpdate = res.update
+                                            updateStatusText = "Disponible v${res.update.versionName}"
+                                        }
+                                        is UpdateCheckResult.UpToDate -> {
+                                            updateStatusText = "Ya tienes la última versión (v${res.currentVersion})"
+                                        }
+                                        is UpdateCheckResult.Error -> {
+                                            updateStatusText = res.message
+                                        }
+                                    }
+                                    checkingUpdate = false
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            if (checkingUpdate) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.onPrimary
+                                )
+                            } else {
+                                Icon(
+                                    Icons.Rounded.SystemUpdate,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Text(
+                                text = if (checkingUpdate) "  Buscando..." else "  Buscar actualización",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (!updateStatusText.isNullOrBlank()) {
+                        Text(
+                            text = updateStatusText.orEmpty(),
+                            fontSize = 12.sp,
+                            color = colors.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
             Spacer(Modifier.height(16.dp))
         }
     }
+    }
+
+    availableUpdate?.let { pendingUpdate ->
+        AppUpdateDialog(
+            update = pendingUpdate,
+            onDismiss = { availableUpdate = null }
+        )
     }
 }

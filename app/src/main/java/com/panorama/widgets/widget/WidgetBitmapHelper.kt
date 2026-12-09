@@ -9,8 +9,10 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Shader
 import android.net.Uri
+import android.util.Base64
 import androidx.compose.ui.graphics.toArgb
 import com.panorama.widgets.data.WidgetStyleConfig
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -49,6 +51,73 @@ object WidgetBitmapHelper {
         } catch (_: Exception) {
             null
         }
+    }
+
+    /**
+     * Guarda una foto de recuerdo Polaroid localmente y devuelve también una miniatura compacta Base64 (~12KB)
+     * para poder compartirla en tiempo real con amigos por Firestore cuando el álbum es compartido.
+     */
+    fun savePolaroidImage(context: Context, uri: Uri): Pair<String, String>? {
+        return try {
+            val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > 900 || bounds.outHeight / sampleSize > 900) {
+                sampleSize *= 2
+            }
+            val full = BitmapFactory.decodeByteArray(
+                rawBytes,
+                0,
+                rawBytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            ) ?: return null
+
+            val outFile = File(context.filesDir, "polaroid_${System.currentTimeMillis()}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                full.compress(Bitmap.CompressFormat.JPEG, 88, fos)
+            }
+
+            // Miniatura ligera para compartir en grupo sin exceder cuota de documento Firestore
+            val scale = 340f / maxOf(full.width, full.height).coerceAtLeast(1)
+            val thumb = if (scale < 1f) {
+                Bitmap.createScaledBitmap(
+                    full,
+                    (full.width * scale).toInt().coerceAtLeast(1),
+                    (full.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+            } else {
+                full
+            }
+            val baos = ByteArrayOutputStream()
+            thumb.compress(Bitmap.CompressFormat.JPEG, 66, baos)
+            val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+
+            if (thumb !== full) thumb.recycle()
+            full.recycle()
+            outFile.absolutePath to base64
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun decodePolaroidBitmap(localPath: String?, imageBase64: String?): Bitmap? {
+        if (!localPath.isNullOrBlank()) {
+            val f = File(localPath)
+            if (f.exists()) {
+                BitmapFactory.decodeFile(localPath)?.let { return it }
+            }
+        }
+        if (!imageBase64.isNullOrBlank()) {
+            return runCatching {
+                val bytes = Base64.decode(imageBase64, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+        return null
     }
 
     fun copyWidgetImage(context: Context, sourcePath: String?, targetKey: String): String? {

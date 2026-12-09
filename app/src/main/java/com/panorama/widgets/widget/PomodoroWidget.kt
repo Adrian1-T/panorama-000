@@ -46,7 +46,7 @@ class PomodoroWidget : GlanceAppWidget() {
         val repo = WidgetsRepository(context)
         val appWidgetId = runCatching { GlanceAppWidgetManager(context).getAppWidgetId(id) }.getOrDefault(0)
         val initial = repo.getSnapshot(appWidgetId)
-        val clickAction = openWidgetConfigAction(context, WidgetType.POMODORO, appWidgetId)
+        val clickAction = openWidgetHistoryAction(context, WidgetType.POMODORO, appWidgetId)
         provideContent {
             val state by repo.stateFlowForWidget(appWidgetId).collectAsState(initial = initial)
             PomodoroGlanceContent(state.pomodoro, clickAction)

@@ -20,6 +20,14 @@ fun receiverClassForWidgetType(type: WidgetType): Class<*> = when (type) {
     WidgetType.DAY_SUMMARY -> DaySummaryWidgetReceiver::class.java
     WidgetType.DEVICE_STATUS -> DeviceStatusWidgetReceiver::class.java
     WidgetType.MOOD_QUOTE -> MoodQuoteWidgetReceiver::class.java
+    WidgetType.GROUP_MOOD -> GroupMoodWidgetReceiver::class.java
+    WidgetType.GROUP_NOTE -> GroupNoteWidgetReceiver::class.java
+    WidgetType.GROUP_LIST -> GroupListWidgetReceiver::class.java
+    WidgetType.GROUP_GOAL -> GroupGoalWidgetReceiver::class.java
+    WidgetType.SLEEP -> SleepWidgetReceiver::class.java
+    WidgetType.MEMORY_GALLERY -> MemoryGalleryWidgetReceiver::class.java
+    WidgetType.GROUP_PING -> GroupPingWidgetReceiver::class.java
+    WidgetType.GROUP_QUESTION -> GroupQuestionWidgetReceiver::class.java
 }
 
 abstract class BasePanoramaWidgetReceiver : GlanceAppWidgetReceiver() {

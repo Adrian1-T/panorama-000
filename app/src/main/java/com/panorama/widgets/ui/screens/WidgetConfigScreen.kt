@@ -90,8 +90,17 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.panorama.widgets.data.AllWidgetsState
 import com.panorama.widgets.data.CuteMoodCatalog
+import com.panorama.widgets.data.DailyQuestionAnswer
+import com.panorama.widgets.data.DailyQuestionBank
+import com.panorama.widgets.data.DailyQuestionDay
 import com.panorama.widgets.data.DayEventItem
+import com.panorama.widgets.data.DeviceMetricsHelper
 import com.panorama.widgets.data.FadeColorOption
+import com.panorama.widgets.data.GroupListItemData
+import com.panorama.widgets.data.GroupListMode
+import com.panorama.widgets.data.GroupNoteHistoryItem
+import com.panorama.widgets.data.MemoryPhotoItem
+import com.panorama.widgets.data.PingEffectType
 import com.panorama.widgets.data.TodoItemData
 import com.panorama.widgets.data.WaterDisplayUnit
 import com.panorama.widgets.data.WidgetPalette
@@ -100,6 +109,7 @@ import com.panorama.widgets.data.WidgetSizePreset
 import com.panorama.widgets.data.WidgetStyleConfig
 import com.panorama.widgets.data.WidgetType
 import com.panorama.widgets.data.WidgetsRepository
+import com.panorama.widgets.data.sleep.SleepDetectorHelper
 import com.panorama.widgets.data.social.FirebaseSocialManager
 import com.panorama.widgets.data.social.SharedPayloadCodec
 import com.panorama.widgets.data.social.SocialUiState
@@ -109,22 +119,18 @@ import com.panorama.widgets.data.weather.WeatherSyncWorker
 import com.panorama.widgets.ui.components.ColorWheelWithPresets
 import com.panorama.widgets.ui.components.WidgetPreviewByType
 import com.panorama.widgets.ui.theme.PanoramaColors
-import com.panorama.widgets.widget.CountdownWidgetReceiver
-import com.panorama.widgets.widget.DaySummaryWidgetReceiver
-import com.panorama.widgets.widget.DeviceStatusWidgetReceiver
-import com.panorama.widgets.widget.HabitWidgetReceiver
-import com.panorama.widgets.widget.MoodQuoteWidgetReceiver
 import com.panorama.widgets.widget.PinWidgetCallbackReceiver
-import com.panorama.widgets.widget.PomodoroWidgetReceiver
-import com.panorama.widgets.widget.TodoWidgetReceiver
-import com.panorama.widgets.widget.WaterWidgetReceiver
 import com.panorama.widgets.widget.WidgetBitmapHelper
+import com.panorama.widgets.widget.receiverClassForWidgetType
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,7 +144,7 @@ fun WidgetConfigScreen(
     onBack: () -> Unit
 ) {
     var draftState by remember(allState, type, widgetId) { mutableStateOf(allState) }
-    var shareEnabled by remember(type, widgetId) { mutableStateOf(false) }
+    var shareEnabled by remember(type, widgetId) { mutableStateOf(type.requiresGroup && widgetId == 0) }
     var selectedFriendUids by remember(type, widgetId) { mutableStateOf<Set<String>>(emptySet()) }
     var isSharingBusy by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -146,6 +152,15 @@ fun WidgetConfigScreen(
     var newEventTitle by remember { mutableStateOf("") }
     var newEventPlace by remember { mutableStateOf("") }
     var newQuoteText by remember { mutableStateOf("") }
+    var newGroupNoteText by remember { mutableStateOf("") }
+    var newGroupListText by remember { mutableStateOf("") }
+    var newPolaroidCaption by remember { mutableStateOf("") }
+    var newPolaroidDate by remember {
+        mutableStateOf(
+            LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale("es", "MX")))
+        )
+    }
+    var newDailyAnswer by remember { mutableStateOf("") }
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -153,6 +168,8 @@ fun WidgetConfigScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var hasLocationPerm by remember { mutableStateOf(WeatherLocationService.hasLocationPermission(context)) }
+    var hasBluetoothPerm by remember { mutableStateOf(DeviceMetricsHelper.hasBluetoothPermission(context)) }
+    var hasUsageAccessPerm by remember { mutableStateOf(SleepDetectorHelper.hasUsageAccessPermission(context)) }
     var isFetchingWeather by remember { mutableStateOf(false) }
     var askedLocationOnOpen by remember(type) { mutableStateOf(false) }
 
@@ -160,6 +177,8 @@ fun WidgetConfigScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasLocationPerm = WeatherLocationService.hasLocationPermission(context)
+                hasBluetoothPerm = DeviceMetricsHelper.hasBluetoothPermission(context)
+                hasUsageAccessPerm = SleepDetectorHelper.hasUsageAccessPermission(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -225,6 +244,16 @@ fun WidgetConfigScreen(
         }
     }
 
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasBluetoothPerm = granted
+        scope.launch {
+            if (granted) snackbarHostState.showSnackbar("Permiso Bluetooth activado para audífonos")
+            else snackbarHostState.showSnackbar("Sin permiso Bluetooth no se puede leer la pila de audífonos")
+        }
+    }
+
     LaunchedEffect(type) {
         if (type == WidgetType.DAY_SUMMARY && draftState.daySummary.useLiveWeather) {
             if (!hasLocationPerm && !askedLocationOnOpen) {
@@ -247,6 +276,14 @@ fun WidgetConfigScreen(
         WidgetType.DAY_SUMMARY -> draftState.daySummary.style
         WidgetType.DEVICE_STATUS -> draftState.deviceStatus.style
         WidgetType.MOOD_QUOTE -> draftState.moodQuote.style
+        WidgetType.GROUP_MOOD -> draftState.groupMood.style
+        WidgetType.GROUP_NOTE -> draftState.groupNote.style
+        WidgetType.GROUP_LIST -> draftState.groupList.style
+        WidgetType.GROUP_GOAL -> draftState.groupGoal.style
+        WidgetType.SLEEP -> draftState.sleep.style
+        WidgetType.MEMORY_GALLERY -> draftState.memoryGallery.style
+        WidgetType.GROUP_PING -> draftState.groupPing.style
+        WidgetType.GROUP_QUESTION -> draftState.groupQuestion.style
     }
 
     fun updateStyle(transform: (WidgetStyleConfig) -> WidgetStyleConfig) {
@@ -259,31 +296,98 @@ fun WidgetConfigScreen(
             WidgetType.DAY_SUMMARY -> draftState.copy(daySummary = draftState.daySummary.copy(style = transform(draftState.daySummary.style)))
             WidgetType.DEVICE_STATUS -> draftState.copy(deviceStatus = draftState.deviceStatus.copy(style = transform(draftState.deviceStatus.style)))
             WidgetType.MOOD_QUOTE -> draftState.copy(moodQuote = draftState.moodQuote.copy(style = transform(draftState.moodQuote.style)))
+            WidgetType.GROUP_MOOD -> draftState.copy(groupMood = draftState.groupMood.copy(style = transform(draftState.groupMood.style)))
+            WidgetType.GROUP_NOTE -> draftState.copy(groupNote = draftState.groupNote.copy(style = transform(draftState.groupNote.style)))
+            WidgetType.GROUP_LIST -> draftState.copy(groupList = draftState.groupList.copy(style = transform(draftState.groupList.style)))
+            WidgetType.GROUP_GOAL -> draftState.copy(groupGoal = draftState.groupGoal.copy(style = transform(draftState.groupGoal.style)))
+            WidgetType.SLEEP -> draftState.copy(sleep = draftState.sleep.copy(style = transform(draftState.sleep.style)))
+            WidgetType.MEMORY_GALLERY -> draftState.copy(memoryGallery = draftState.memoryGallery.copy(style = transform(draftState.memoryGallery.style)))
+            WidgetType.GROUP_PING -> draftState.copy(groupPing = draftState.groupPing.copy(style = transform(draftState.groupPing.style)))
+            WidgetType.GROUP_QUESTION -> draftState.copy(groupQuestion = draftState.groupQuestion.copy(style = transform(draftState.groupQuestion.style)))
         }
     }
 
     fun currentSharedId(state: AllWidgetsState = draftState): String = when (type) {
-        WidgetType.COUNTDOWN -> state.countdown.sharedId
-        WidgetType.HABIT -> state.habit.sharedId
-        WidgetType.WATER -> state.water.sharedId
-        WidgetType.TODO -> state.todo.sharedId
-        WidgetType.DAY_SUMMARY -> state.daySummary.sharedId
-        WidgetType.MOOD_QUOTE -> state.moodQuote.sharedId
-        WidgetType.POMODORO, WidgetType.DEVICE_STATUS -> ""
+        WidgetType.GROUP_MOOD -> state.groupMood.sharedId
+        WidgetType.GROUP_NOTE -> state.groupNote.sharedId
+        WidgetType.GROUP_LIST -> state.groupList.sharedId
+        WidgetType.GROUP_GOAL -> state.groupGoal.sharedId
+        WidgetType.SLEEP -> state.sleep.sharedId
+        WidgetType.MEMORY_GALLERY -> state.memoryGallery.sharedId
+        WidgetType.GROUP_PING -> state.groupPing.sharedId
+        WidgetType.GROUP_QUESTION -> state.groupQuestion.sharedId
+        else -> ""
     }
 
     fun withSharedId(state: AllWidgetsState, sharedId: String): AllWidgetsState = when (type) {
-        WidgetType.COUNTDOWN -> state.copy(countdown = state.countdown.copy(sharedId = sharedId))
-        WidgetType.HABIT -> state.copy(habit = state.habit.copy(sharedId = sharedId))
-        WidgetType.WATER -> state.copy(water = state.water.copy(sharedId = sharedId))
-        WidgetType.TODO -> state.copy(todo = state.todo.copy(sharedId = sharedId))
-        WidgetType.DAY_SUMMARY -> state.copy(daySummary = state.daySummary.copy(sharedId = sharedId))
-        WidgetType.MOOD_QUOTE -> state.copy(moodQuote = state.moodQuote.copy(sharedId = sharedId))
-        WidgetType.POMODORO, WidgetType.DEVICE_STATUS -> state
+        WidgetType.GROUP_MOOD -> state.copy(groupMood = state.groupMood.copy(sharedId = sharedId))
+        WidgetType.GROUP_NOTE -> state.copy(groupNote = state.groupNote.copy(sharedId = sharedId))
+        WidgetType.GROUP_LIST -> state.copy(groupList = state.groupList.copy(sharedId = sharedId))
+        WidgetType.GROUP_GOAL -> state.copy(groupGoal = state.groupGoal.copy(sharedId = sharedId))
+        WidgetType.SLEEP -> state.copy(sleep = state.sleep.copy(sharedId = sharedId))
+        WidgetType.MEMORY_GALLERY -> state.copy(memoryGallery = state.memoryGallery.copy(sharedId = sharedId))
+        WidgetType.GROUP_PING -> state.copy(groupPing = state.groupPing.copy(sharedId = sharedId))
+        WidgetType.GROUP_QUESTION -> state.copy(groupQuestion = state.groupQuestion.copy(sharedId = sharedId))
+        else -> state
+    }
+
+    fun commitPendingGroupNoteDraft() {
+        val text = newGroupNoteText.trim()
+        if (type == WidgetType.GROUP_NOTE && text.isNotBlank()) {
+            val uid = FirebaseSocialManager.currentUid().orEmpty()
+            val name = FirebaseSocialManager.currentDisplayName()
+            val now = System.currentTimeMillis()
+            val entry = GroupNoteHistoryItem(
+                id = UUID.randomUUID().toString(),
+                authorUid = uid,
+                authorName = name,
+                text = text,
+                createdAtMs = now
+            )
+            draftState = draftState.copy(
+                groupNote = draftState.groupNote.copy(
+                    currentText = text,
+                    authorUid = uid,
+                    authorName = name,
+                    updatedAtMs = now,
+                    history = (listOf(entry) + draftState.groupNote.history).take(45)
+                )
+            )
+            newGroupNoteText = ""
+        }
+    }
+
+    fun commitPendingDailyAnswerDraft() {
+        val ans = newDailyAnswer.trim()
+        if (type == WidgetType.GROUP_QUESTION && ans.isNotBlank()) {
+            val uid = FirebaseSocialManager.currentUid() ?: "local"
+            val name = FirebaseSocialManager.currentDisplayName()
+            val todayEpoch = LocalDate.now().toEpochDay()
+            val prevDays = draftState.groupQuestion.days
+            val existingToday = prevDays.find { it.epochDay == todayEpoch }
+                ?: DailyQuestionDay(
+                    epochDay = todayEpoch,
+                    question = DailyQuestionBank.questionFor(todayEpoch, draftState.groupQuestion.sharedId)
+                )
+            val updatedAnswers = (listOf(
+                DailyQuestionAnswer(uid = uid, name = name, answer = ans, updatedAtMs = System.currentTimeMillis())
+            ) + existingToday.answers.filterNot { it.uid == uid })
+            val updatedDays = (listOf(existingToday.copy(answers = updatedAnswers)) + prevDays.filterNot { it.epochDay == todayEpoch })
+                .sortedByDescending { it.epochDay }
+            draftState = draftState.copy(groupQuestion = draftState.groupQuestion.copy(days = updatedDays))
+            newDailyAnswer = ""
+        }
     }
 
     suspend fun prepareSharedBeforeSaveOrPin(): Boolean {
-        if (!type.isShareable || currentSharedId().isNotBlank() || !shareEnabled) return true
+        commitPendingGroupNoteDraft()
+        commitPendingDailyAnswerDraft()
+        if (!type.isShareable || currentSharedId().isNotBlank()) return true
+        if (!type.requiresGroup && !shareEnabled) return true
+        if (!socialState.isSignedIn) {
+            snackbarHostState.showSnackbar("Inicia sesión en Amigos para crear widgets compartidos")
+            return false
+        }
         val chosen = socialState.friends.filter { it.uid in selectedFriendUids }
         if (chosen.isEmpty()) {
             snackbarHostState.showSnackbar("Elige al menos 1 amigo para compartir")
@@ -295,6 +399,13 @@ fun WidgetConfigScreen(
         return res.fold(
             onSuccess = { sharedId ->
                 draftState = withSharedId(draftState, sharedId)
+                if (type == WidgetType.GROUP_PING) {
+                    val map = buildMap {
+                        socialState.profile?.let { put(it.uid, it.displayName) }
+                        chosen.forEach { put(it.uid, it.displayName) }
+                    }
+                    draftState = draftState.copy(groupPing = draftState.groupPing.copy(memberNames = map))
+                }
                 shareEnabled = false
                 selectedFriendUids = emptySet()
                 true
@@ -320,19 +431,47 @@ fun WidgetConfigScreen(
             WidgetType.DAY_SUMMARY -> repository.saveDaySummary(stateToSave.daySummary, widgetId = targetId, refresh = refresh)
             WidgetType.DEVICE_STATUS -> repository.saveDeviceStatus(stateToSave.deviceStatus, widgetId = targetId, refresh = refresh)
             WidgetType.MOOD_QUOTE -> repository.saveMoodQuote(stateToSave.moodQuote, widgetId = targetId, refresh = refresh)
+            WidgetType.GROUP_MOOD -> repository.saveGroupMood(stateToSave.groupMood, widgetId = targetId, refresh = refresh)
+            WidgetType.GROUP_NOTE -> repository.saveGroupNote(stateToSave.groupNote, widgetId = targetId, refresh = refresh)
+            WidgetType.GROUP_LIST -> repository.saveGroupList(stateToSave.groupList, widgetId = targetId, refresh = refresh)
+            WidgetType.GROUP_GOAL -> repository.saveGroupGoal(stateToSave.groupGoal, widgetId = targetId, refresh = refresh)
+            WidgetType.SLEEP -> repository.saveSleep(stateToSave.sleep, widgetId = targetId, refresh = refresh)
+            WidgetType.MEMORY_GALLERY -> repository.saveMemoryGallery(stateToSave.memoryGallery, widgetId = targetId, refresh = refresh)
+            WidgetType.GROUP_PING -> repository.saveGroupPing(stateToSave.groupPing, widgetId = targetId, refresh = refresh)
+            WidgetType.GROUP_QUESTION -> repository.saveGroupQuestion(stateToSave.groupQuestion, widgetId = targetId, refresh = refresh)
         }
     }
 
-    fun receiverClassFor(t: WidgetType): Class<*> = when (t) {
-        WidgetType.COUNTDOWN -> CountdownWidgetReceiver::class.java
-        WidgetType.HABIT -> HabitWidgetReceiver::class.java
-        WidgetType.WATER -> WaterWidgetReceiver::class.java
-        WidgetType.POMODORO -> PomodoroWidgetReceiver::class.java
-        WidgetType.TODO -> TodoWidgetReceiver::class.java
-        WidgetType.DAY_SUMMARY -> DaySummaryWidgetReceiver::class.java
-        WidgetType.DEVICE_STATUS -> DeviceStatusWidgetReceiver::class.java
-        WidgetType.MOOD_QUOTE -> MoodQuoteWidgetReceiver::class.java
+    val polaroidPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            val saved = WidgetBitmapHelper.savePolaroidImage(context, uri)
+            if (saved != null) {
+                val (localPath, base64) = saved
+                val item = MemoryPhotoItem(
+                    id = UUID.randomUUID().toString(),
+                    caption = newPolaroidCaption.trim().ifBlank { "Recuerdo" },
+                    dateLabel = newPolaroidDate.trim().ifBlank {
+                        LocalDate.now().format(DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale("es", "MX")))
+                    },
+                    createdAtMs = System.currentTimeMillis(),
+                    localImagePath = localPath,
+                    imageBase64 = base64,
+                    authorName = FirebaseSocialManager.currentDisplayName()
+                )
+                draftState = draftState.copy(
+                    memoryGallery = draftState.memoryGallery.copy(
+                        photos = listOf(item) + draftState.memoryGallery.photos,
+                        activeIndex = 0
+                    )
+                )
+                newPolaroidCaption = ""
+            }
+        }
     }
+
+    fun receiverClassFor(t: WidgetType): Class<*> = receiverClassForWidgetType(t)
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -882,6 +1021,32 @@ fun WidgetConfigScreen(
                                         }
                                     )
                                 }
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Mostrar batería de audífonos Bluetooth", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                                    Switch(
+                                        checked = draftState.deviceStatus.showBluetooth,
+                                        onCheckedChange = {
+                                            draftState = draftState.copy(deviceStatus = draftState.deviceStatus.copy(showBluetooth = it))
+                                            if (it && !hasBluetoothPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                                            }
+                                        }
+                                    )
+                                }
+                                if (draftState.deviceStatus.showBluetooth && !hasBluetoothPerm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Permitir leer pila Bluetooth", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
 
                             WidgetType.MOOD_QUOTE -> {
@@ -1085,6 +1250,613 @@ fun WidgetConfigScreen(
                                     }
                                 }
                             }
+
+                            WidgetType.GROUP_MOOD -> {
+                                OutlinedTextField(
+                                    value = draftState.groupMood.title,
+                                    onValueChange = {
+                                        draftState = draftState.copy(groupMood = draftState.groupMood.copy(title = it.take(28)))
+                                    },
+                                    label = { Text("Nombre del grupo") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = draftState.groupMood.myStatusText,
+                                    onValueChange = {
+                                        draftState = draftState.copy(groupMood = draftState.groupMood.copy(myStatusText = it.take(40)))
+                                    },
+                                    label = { Text("Tu estado actual") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    text = "Tu sticker kawaii de hoy",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                val selectedSticker = CuteMoodCatalog.normalizeId(draftState.groupMood.myMoodId)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CuteMoodCatalog.all.chunked(5).forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            rowItems.forEach { mood ->
+                                                val active = mood.id == selectedSticker
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(46.dp)
+                                                        .clip(CircleShape)
+                                                        .background(
+                                                            if (active) MaterialTheme.colorScheme.primaryContainer
+                                                            else Color.Transparent
+                                                        )
+                                                        .border(
+                                                            width = if (active) 2.5.dp else 1.dp,
+                                                            color = if (active) MaterialTheme.colorScheme.primary
+                                                            else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                                                            shape = CircleShape
+                                                        )
+                                                        .padding(3.dp)
+                                                        .clickable {
+                                                            draftState = draftState.copy(
+                                                                groupMood = draftState.groupMood.copy(myMoodId = mood.id)
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Image(
+                                                        painter = painterResource(mood.drawableRes),
+                                                        contentDescription = mood.label,
+                                                        contentScale = ContentScale.Fit,
+                                                        modifier = Modifier.fillMaxSize().clip(CircleShape)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (draftState.groupMood.entries.isNotEmpty()) {
+                                    Spacer(Modifier.height(12.dp))
+                                    Text(
+                                        text = "En el grupo (${draftState.groupMood.entries.size})",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    draftState.groupMood.entries.forEach { entry ->
+                                        val item = CuteMoodCatalog.resolve(entry.moodId)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Image(
+                                                painter = painterResource(item.drawableRes),
+                                                contentDescription = item.label,
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.size(28.dp).clip(CircleShape)
+                                            )
+                                            Column {
+                                                Text(entry.name, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                                Text(entry.statusText.ifBlank { item.label }, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            WidgetType.GROUP_NOTE -> {
+                                OutlinedTextField(
+                                    value = draftState.groupNote.title,
+                                    onValueChange = {
+                                        draftState = draftState.copy(groupNote = draftState.groupNote.copy(title = it.take(26)))
+                                    },
+                                    label = { Text("Nombre del pizarrón") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = newGroupNoteText,
+                                    onValueChange = { newGroupNoteText = it.take(140) },
+                                    label = { Text("Nueva nota o recado") },
+                                    minLines = 2,
+                                    maxLines = 4,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        if (newGroupNoteText.isNotBlank()) {
+                                            commitPendingGroupNoteDraft()
+                                            scope.launch {
+                                                if (widgetId > 0) {
+                                                    repository.saveGroupNote(draftState.groupNote, widgetId = widgetId, refresh = true)
+                                                }
+                                                snackbarHostState.showSnackbar("Nota publicada en el pizarrón")
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Publicar nota ahora", fontWeight = FontWeight.Bold)
+                                }
+
+                                val groupedNotes = remember(draftState.groupNote.history) {
+                                    draftState.groupNote.history
+                                        .groupBy { it.authorName.ifBlank { "Amigo" } }
+                                        .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                                }
+                                if (groupedNotes.isNotEmpty()) {
+                                    Spacer(Modifier.height(14.dp))
+                                    Text(
+                                        text = "Historial de notas por amigo",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    groupedNotes.forEach { (friendName, friendNotes) ->
+                                        Text(
+                                            text = "$friendName (${friendNotes.size})",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(top = 6.dp, bottom = 3.dp)
+                                        )
+                                        friendNotes.take(6).forEach { note ->
+                                            val dateStr = if (note.createdAtMs > 0L) {
+                                                SimpleDateFormat("d MMM · HH:mm", Locale("es", "MX")).format(Date(note.createdAtMs))
+                                            } else ""
+                                            Surface(
+                                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                            ) {
+                                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                                    Text(note.text, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface)
+                                                    if (dateStr.isNotBlank()) {
+                                                        Text(dateStr, fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            WidgetType.GROUP_LIST -> {
+                                OutlinedTextField(
+                                    value = draftState.groupList.title,
+                                    onValueChange = {
+                                        draftState = draftState.copy(groupList = draftState.groupList.copy(title = it.take(28)))
+                                    },
+                                    label = { Text("Título de la lista") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    GroupListMode.entries.forEach { mode ->
+                                        FilterChip(
+                                            selected = draftState.groupList.mode == mode,
+                                            onClick = {
+                                                draftState = draftState.copy(groupList = draftState.groupList.copy(mode = mode))
+                                            },
+                                            label = { Text(mode.label, fontSize = 12.sp) }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedTextField(
+                                        value = newGroupListText,
+                                        onValueChange = { newGroupListText = it.take(48) },
+                                        label = {
+                                            Text(if (draftState.groupList.mode == GroupListMode.SHOPPING) "Agregar producto" else "Agregar tarea")
+                                        },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    IconButton(
+                                        onClick = {
+                                            if (newGroupListText.isNotBlank()) {
+                                                val item = GroupListItemData(
+                                                    id = UUID.randomUUID().toString(),
+                                                    text = newGroupListText.trim(),
+                                                    done = false,
+                                                    addedByName = FirebaseSocialManager.currentDisplayName()
+                                                )
+                                                draftState = draftState.copy(
+                                                    groupList = draftState.groupList.copy(items = draftState.groupList.items + item)
+                                                )
+                                                newGroupListText = ""
+                                            }
+                                        }
+                                    ) {
+                                        Icon(Icons.Rounded.Add, contentDescription = "Agregar", tint = MaterialTheme.colorScheme.primary)
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                draftState.groupList.items.forEach { item ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clickable {
+                                                    draftState = draftState.copy(
+                                                        groupList = draftState.groupList.copy(
+                                                            items = draftState.groupList.items.map {
+                                                                if (it.id == item.id) it.copy(done = !it.done) else it
+                                                            }
+                                                        )
+                                                    )
+                                                }
+                                        ) {
+                                            Text(
+                                                text = (if (item.done) "✓ " else "○ ") + item.text,
+                                                fontSize = 13.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            if (item.addedByName.isNotBlank()) {
+                                                Text(
+                                                    text = "Por ${item.addedByName}",
+                                                    fontSize = 10.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                draftState = draftState.copy(
+                                                    groupList = draftState.groupList.copy(
+                                                        items = draftState.groupList.items.filterNot { it.id == item.id }
+                                                    )
+                                                )
+                                            }
+                                        ) {
+                                            Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                }
+                                if (draftState.groupList.doneCount > 0) {
+                                    Spacer(Modifier.height(6.dp))
+                                    OutlinedButton(
+                                        onClick = {
+                                            draftState = draftState.copy(
+                                                groupList = draftState.groupList.copy(
+                                                    items = draftState.groupList.items.filterNot { it.done }
+                                                )
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Limpiar completados (${draftState.groupList.doneCount})", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+
+                            WidgetType.GROUP_GOAL -> {
+                                val goalEmojis = listOf("🎯", "✈️", "💰", "📚", "🏃", "🏆", "🌸", "🎉")
+                                val unitPresets = listOf("pts", "$", "km", "días", "págs")
+                                val gg = draftState.groupGoal
+                                OutlinedTextField(
+                                    value = gg.title,
+                                    onValueChange = {
+                                        draftState = draftState.copy(groupGoal = gg.copy(title = it.take(28)))
+                                    },
+                                    label = { Text("Reto o meta") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                EmojiPickerRow(
+                                    emojis = goalEmojis,
+                                    selected = gg.emoji,
+                                    onSelect = { draftState = draftState.copy(groupGoal = gg.copy(emoji = it)) }
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text("Unidad", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    unitPresets.forEach { u ->
+                                        FilterChip(
+                                            selected = gg.unit == u,
+                                            onClick = { draftState = draftState.copy(groupGoal = gg.copy(unit = u)) },
+                                            label = { Text(u, fontSize = 12.sp) }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Meta total: ${gg.targetValue} ${gg.unit}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val step = gg.stepAmount.coerceAtLeast(1)
+                                                draftState = draftState.copy(
+                                                    groupGoal = gg.copy(targetValue = (gg.targetValue - step).coerceAtLeast(1))
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) { Text("-${gg.stepAmount}") }
+                                        OutlinedButton(
+                                            onClick = {
+                                                val step = gg.stepAmount.coerceAtLeast(1)
+                                                draftState = draftState.copy(
+                                                    groupGoal = gg.copy(targetValue = gg.targetValue + step)
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) { Text("+${gg.stepAmount}") }
+                                    }
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text("Paso rápido", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(1, 5, 10, 50, 100).forEach { s ->
+                                        FilterChip(
+                                            selected = gg.stepAmount == s,
+                                            onClick = { draftState = draftState.copy(groupGoal = gg.copy(stepAmount = s)) },
+                                            label = { Text("+$s", fontSize = 12.sp) }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                val myUid = FirebaseSocialManager.currentUid() ?: "local"
+                                val myName = FirebaseSocialManager.currentDisplayName()
+                                val myVal = gg.contributions[myUid] ?: gg.contributions["local"] ?: 0
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Tu aporte: $myVal ${gg.unit}", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val nextC = gg.contributions.toMutableMap()
+                                                val nextN = gg.contributorNames.toMutableMap()
+                                                nextC.remove("local"); nextN.remove("local")
+                                                nextC[myUid] = (myVal - gg.stepAmount).coerceAtLeast(0)
+                                                nextN[myUid] = myName
+                                                draftState = draftState.copy(groupGoal = gg.copy(contributions = nextC, contributorNames = nextN))
+                                            },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) { Text("-${gg.stepAmount}") }
+                                        Button(
+                                            onClick = {
+                                                val nextC = gg.contributions.toMutableMap()
+                                                val nextN = gg.contributorNames.toMutableMap()
+                                                nextC.remove("local"); nextN.remove("local")
+                                                nextC[myUid] = myVal + gg.stepAmount
+                                                nextN[myUid] = myName
+                                                draftState = draftState.copy(groupGoal = gg.copy(contributions = nextC, contributorNames = nextN))
+                                            },
+                                            shape = RoundedCornerShape(10.dp)
+                                        ) { Text("+${gg.stepAmount}") }
+                                    }
+                                }
+                                if (gg.contributions.isNotEmpty()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("Aportes del equipo", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.height(4.dp))
+                                    gg.contributions.entries.sortedByDescending { it.value }.forEach { (uid, amt) ->
+                                        val who = gg.contributorNames[uid] ?: "Amigo"
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(who, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                                            Text("$amt ${gg.unit}", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                                        }
+                                    }
+                                }
+                            }
+
+                            WidgetType.SLEEP -> {
+                                val sl = draftState.sleep
+                                OutlinedTextField(
+                                    value = sl.title,
+                                    onValueChange = { draftState = draftState.copy(sleep = sl.copy(title = it.take(26))) },
+                                    label = { Text("Título") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text("Meta de horas de sueño", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(6.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(6f, 7f, 8f, 9f).forEach { hrs ->
+                                        FilterChip(
+                                            selected = sl.goalHours == hrs,
+                                            onClick = { draftState = draftState.copy(sleep = sl.copy(goalHours = hrs)) },
+                                            label = { Text("${hrs.toInt()}h", fontSize = 12.sp) }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("Detección automática nocturna", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                                        Text("Detecta sueño y pausas al usar el celular de noche", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Switch(
+                                        checked = sl.autoDetectEnabled,
+                                        onCheckedChange = { enabled ->
+                                            draftState = draftState.copy(sleep = sl.copy(autoDetectEnabled = enabled))
+                                            if (enabled && !hasUsageAccessPerm) {
+                                                SleepDetectorHelper.openUsageAccessSettings(context)
+                                            }
+                                        }
+                                    )
+                                }
+                                if (sl.autoDetectEnabled && !hasUsageAccessPerm) {
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { SleepDetectorHelper.openUsageAccessSettings(context) },
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("Activar Acceso de uso para detección", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+
+                            WidgetType.MEMORY_GALLERY -> {
+                                val mg = draftState.memoryGallery
+                                OutlinedTextField(
+                                    value = mg.title,
+                                    onValueChange = { draftState = draftState.copy(memoryGallery = mg.copy(title = it.take(26))) },
+                                    label = { Text("Título del álbum") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedTextField(
+                                    value = newPolaroidCaption,
+                                    onValueChange = { newPolaroidCaption = it.take(40) },
+                                    label = { Text("Nota de la Polaroid") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = newPolaroidDate,
+                                    onValueChange = { newPolaroidDate = it.take(24) },
+                                    label = { Text("Fecha escrita en la Polaroid") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        polaroidPhotoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Image, null, Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Elegir foto Polaroid", fontWeight = FontWeight.Bold)
+                                }
+                                if (mg.photos.isNotEmpty()) {
+                                    Spacer(Modifier.height(10.dp))
+                                    Text("Fotos en el álbum (${mg.photos.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Spacer(Modifier.height(4.dp))
+                                    mg.photos.forEach { p ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(p.caption.ifBlank { "Recuerdo" }, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface)
+                                                Text("${p.dateLabel} · ${p.authorName}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    draftState = draftState.copy(
+                                                        memoryGallery = mg.copy(
+                                                            photos = mg.photos.filterNot { it.id == p.id },
+                                                            activeIndex = 0
+                                                        )
+                                                    )
+                                                }
+                                            ) {
+                                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            WidgetType.GROUP_PING -> {
+                                val gp = draftState.groupPing
+                                OutlinedTextField(
+                                    value = gp.title,
+                                    onValueChange = { draftState = draftState.copy(groupPing = gp.copy(title = it.take(26))) },
+                                    label = { Text("Título") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text("Efecto por defecto al tocar un amigo", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Spacer(Modifier.height(6.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    PingEffectType.entries.forEach { eff ->
+                                        FilterChip(
+                                            selected = gp.selectedEffectId == eff.id,
+                                            onClick = { draftState = draftState.copy(groupPing = gp.copy(selectedEffectId = eff.id)) },
+                                            label = { Text("${eff.emoji} ${eff.label}", fontSize = 12.sp) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            WidgetType.GROUP_QUESTION -> {
+                                val gq = draftState.groupQuestion
+                                OutlinedTextField(
+                                    value = gq.title,
+                                    onValueChange = { draftState = draftState.copy(groupQuestion = gq.copy(title = it.take(28))) },
+                                    label = { Text("Título") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                val todayQ = gq.todayQuestion()
+                                Text("Pregunta de hoy", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(todayQ.question, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary)
+                                Spacer(Modifier.height(8.dp))
+                                OutlinedTextField(
+                                    value = newDailyAnswer,
+                                    onValueChange = { newDailyAnswer = it.take(90) },
+                                    label = { Text("Tu respuesta de hoy (opcional)") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
+                            }
                         }
                     }
 
@@ -1176,20 +1948,22 @@ fun WidgetConfigScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Compartir con amigos",
+                                            text = if (type.requiresGroup) "Amigos del grupo (obligatorio ≥ 1)" else "Compartir con amigos (opcional)",
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "Cada uno personaliza su estilo local",
+                                            text = "Se enviará invitación; cada uno elige su diseño",
                                             fontSize = 11.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Switch(
                                         checked = shareEnabled,
-                                        onCheckedChange = { shareEnabled = it }
+                                        onCheckedChange = { checked ->
+                                            shareEnabled = if (type.requiresGroup) true else checked
+                                        }
                                     )
                                 }
 

@@ -67,13 +67,15 @@ data class ActiveWidgetInstance(
 )
 
 private fun sharedIdForType(state: AllWidgetsState, type: WidgetType): String = when (type) {
-    WidgetType.COUNTDOWN -> state.countdown.sharedId
-    WidgetType.HABIT -> state.habit.sharedId
-    WidgetType.WATER -> state.water.sharedId
-    WidgetType.TODO -> state.todo.sharedId
-    WidgetType.DAY_SUMMARY -> state.daySummary.sharedId
-    WidgetType.MOOD_QUOTE -> state.moodQuote.sharedId
-    WidgetType.POMODORO, WidgetType.DEVICE_STATUS -> ""
+    WidgetType.SLEEP -> state.sleep.sharedId
+    WidgetType.MEMORY_GALLERY -> state.memoryGallery.sharedId
+    WidgetType.GROUP_MOOD -> state.groupMood.sharedId
+    WidgetType.GROUP_NOTE -> state.groupNote.sharedId
+    WidgetType.GROUP_LIST -> state.groupList.sharedId
+    WidgetType.GROUP_GOAL -> state.groupGoal.sharedId
+    WidgetType.GROUP_PING -> state.groupPing.sharedId
+    WidgetType.GROUP_QUESTION -> state.groupQuestion.sharedId
+    else -> ""
 }
 
 private fun styleForType(state: AllWidgetsState, type: WidgetType): WidgetStyleConfig = when (type) {
@@ -85,6 +87,14 @@ private fun styleForType(state: AllWidgetsState, type: WidgetType): WidgetStyleC
     WidgetType.DAY_SUMMARY -> state.daySummary.style
     WidgetType.DEVICE_STATUS -> state.deviceStatus.style
     WidgetType.MOOD_QUOTE -> state.moodQuote.style
+    WidgetType.SLEEP -> state.sleep.style
+    WidgetType.MEMORY_GALLERY -> state.memoryGallery.style
+    WidgetType.GROUP_MOOD -> state.groupMood.style
+    WidgetType.GROUP_NOTE -> state.groupNote.style
+    WidgetType.GROUP_LIST -> state.groupList.style
+    WidgetType.GROUP_GOAL -> state.groupGoal.style
+    WidgetType.GROUP_PING -> state.groupPing.style
+    WidgetType.GROUP_QUESTION -> state.groupQuestion.style
 }
 
 private fun instancePrimaryLabel(instance: ActiveWidgetInstance, state: AllWidgetsState): String {
@@ -92,6 +102,14 @@ private fun instancePrimaryLabel(instance: ActiveWidgetInstance, state: AllWidge
         WidgetType.COUNTDOWN -> state.countdown.title.takeIf { it.isNotBlank() }
         WidgetType.HABIT -> state.habit.title.takeIf { it.isNotBlank() }
         WidgetType.TODO -> state.todo.title.takeIf { it.isNotBlank() }
+        WidgetType.SLEEP -> state.sleep.title.takeIf { it.isNotBlank() }
+        WidgetType.MEMORY_GALLERY -> state.memoryGallery.title.takeIf { it.isNotBlank() }
+        WidgetType.GROUP_MOOD -> state.groupMood.title.takeIf { it.isNotBlank() }
+        WidgetType.GROUP_NOTE -> state.groupNote.title.takeIf { it.isNotBlank() }
+        WidgetType.GROUP_LIST -> state.groupList.title.takeIf { it.isNotBlank() }
+        WidgetType.GROUP_GOAL -> state.groupGoal.title.takeIf { it.isNotBlank() }
+        WidgetType.GROUP_PING -> state.groupPing.title.takeIf { it.isNotBlank() }
+        WidgetType.GROUP_QUESTION -> state.groupQuestion.title.takeIf { it.isNotBlank() }
         else -> null
     }
     return customTitle ?: instance.type.title
@@ -101,6 +119,7 @@ private fun instancePrimaryLabel(instance: ActiveWidgetInstance, state: AllWidge
 fun MyWidgetsTab(
     repository: WidgetsRepository,
     fallbackState: AllWidgetsState,
+    onOpenHistory: (WidgetType, Int) -> Unit,
     onOpenConfig: (WidgetType, Int) -> Unit,
     onGoToCatalog: () -> Unit
 ) {
@@ -212,7 +231,7 @@ fun MyWidgetsTab(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(24.dp))
-                        .clickable { onOpenConfig(instance.type, instance.appWidgetId) },
+                        .clickable { onOpenHistory(instance.type, instance.appWidgetId) },
                     shape = RoundedCornerShape(24.dp),
                     color = colors.surface,
                     shadowElevation = 3.dp
@@ -307,6 +326,9 @@ fun MyWidgetsTab(
                                     )
                                 }
                                 Surface(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .clickable { onOpenConfig(instance.type, instance.appWidgetId) },
                                     shape = RoundedCornerShape(9.dp),
                                     color = colors.primaryContainer
                                 ) {

@@ -59,6 +59,14 @@ fun WidgetsHomeScreen(
         WidgetType.DAY_SUMMARY -> allState.daySummary.style
         WidgetType.DEVICE_STATUS -> allState.deviceStatus.style
         WidgetType.MOOD_QUOTE -> allState.moodQuote.style
+        WidgetType.GROUP_MOOD -> allState.groupMood.style
+        WidgetType.GROUP_NOTE -> allState.groupNote.style
+        WidgetType.GROUP_LIST -> allState.groupList.style
+        WidgetType.GROUP_GOAL -> allState.groupGoal.style
+        WidgetType.SLEEP -> allState.sleep.style
+        WidgetType.MEMORY_GALLERY -> allState.memoryGallery.style
+        WidgetType.GROUP_PING -> allState.groupPing.style
+        WidgetType.GROUP_QUESTION -> allState.groupQuestion.style
     }
 
     Box(

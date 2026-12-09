@@ -284,6 +284,7 @@ enum class AppThemeMode(
     val onBackground: Color,
     val onSurfaceVariant: Color
 ) {
+    SYSTEM("system", "Sistema", false, Color(0xFFF6F2FC), Color(0xFFFFFFFF), Color(0xFFEDE6F8), Color(0xFF2B174D), Color(0xFF6B538E)),
     LAVENDER_LIGHT("lavender_light", "Lavanda", false, Color(0xFFF6F2FC), Color(0xFFFFFFFF), Color(0xFFEDE6F8), Color(0xFF2B174D), Color(0xFF6B538E)),
     WARM_CREAM("warm_cream", "Crema", false, Color(0xFFFBF5EC), Color(0xFFFFFCF7), Color(0xFFF2E6D6), Color(0xFF362419), Color(0xFF7C604E)),
     SAKURA_LIGHT("sakura_light", "Sakura", false, Color(0xFFFFF2F7), Color(0xFFFFFFFF), Color(0xFFFFE1EE), Color(0xFF421024), Color(0xFF8C4865)),
@@ -291,8 +292,16 @@ enum class AppThemeMode(
     OLED_BLACK("oled_black", "Negro OLED", true, Color(0xFF000000), Color(0xFF101014), Color(0xFF1C1C22), Color(0xFFF7F7FA), Color(0xFFA0A0B0)),
     MIDNIGHT_BLUE("midnight_blue", "Medianoche", true, Color(0xFF091220), Color(0xFF122036), Color(0xFF1D314F), Color(0xFFF0F6FF), Color(0xFF9FB6D4));
 
+    fun effectiveMode(systemDark: Boolean): AppThemeMode = if (this == SYSTEM) {
+        if (systemDark) DARK_PLUM else LAVENDER_LIGHT
+    } else {
+        this
+    }
+
+    fun resolvedIsDark(systemDark: Boolean): Boolean = effectiveMode(systemDark).isDark
+
     companion object {
-        fun fromId(id: String?): AppThemeMode = entries.find { it.id == id } ?: LAVENDER_LIGHT
+        fun fromId(id: String?): AppThemeMode = entries.find { it.id == id } ?: SYSTEM
     }
 }
 
@@ -311,7 +320,8 @@ enum class AppAccentPreset(
     AMBER("amber", "Dorado", Color(0xFFD97706), Color(0xFFFFCA64), Color(0xFFFFF0CC), Color(0xFF543805)),
     OCEAN("ocean", "Azul", Color(0xFF1A65B0), Color(0xFF8EC5FF), Color(0xFFD6E7FF), Color(0xFF163D69)),
     SAGE("sage", "Verde", Color(0xFF2A6B3D), Color(0xFF8DD8A0), Color(0xFFD4EEDB), Color(0xFF174525)),
-    TEAL("teal", "Turquesa", Color(0xFF00897B), Color(0xFF64FFDA), Color(0xFFD0F5EE), Color(0xFF09423B));
+    TEAL("teal", "Turquesa", Color(0xFF00897B), Color(0xFF64FFDA), Color(0xFFD0F5EE), Color(0xFF09423B)),
+    SYSTEM("system", "Sistema", Color(0xFF7743DB), Color(0xFFC5A3FF), Color(0xFFEDE0FF), Color(0xFF3E266B));
 
     companion object {
         fun fromId(id: String?): AppAccentPreset = entries.find { it.id == id } ?: LAVENDER
@@ -319,9 +329,10 @@ enum class AppAccentPreset(
 }
 
 data class AppSettings(
-    val themeMode: AppThemeMode = AppThemeMode.LAVENDER_LIGHT,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val accentPreset: AppAccentPreset = AppAccentPreset.LAVENDER,
     val showSplashCherry: Boolean = true,
     val dailyReminderEnabled: Boolean = false,
-    val reminderHour: Int = 20
+    val reminderHour: Int = 20,
+    val syncLauncherIconWithTheme: Boolean = false
 )

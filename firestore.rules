@@ -13,7 +13,7 @@ rules_version = '2';
 //   - uid: string (required, immutable, must equal {uid})
 //   - displayName: string (required, 1..100 chars)
 //   - email: string (required, empty or valid email <= 320 chars)
-//   - friendCode: string (required, immutable once set, 6..20 chars, ^PAN-[A-Z0-9]+$)
+//   - friendCode: string (required, 6..20 chars, ^(PAN|CHERRY|BLOSSOM|SAKURA|BRIOCHE|CONCHA|BOLLO|MOCHI|PETAL|CROISSANT)-[A-Z0-9]+$)
 //   - photoUrl: string (required, empty or http(s) URL <= 2048 chars)
 //   - updatedAt: timestamp (required, recent server timestamp)
 //
@@ -23,10 +23,10 @@ rules_version = '2';
 //   - pairIds: list of 2 distinct UID strings (required, immutable, 1..128 chars each)
 //   - fromUid: string (required, must be in pairIds, 1..128 chars)
 //   - fromName: string (required, 1..100 chars)
-//   - fromCode: string (required, 6..20 chars, ^PAN-[A-Z0-9]+$)
+//   - fromCode: string (required, 6..20 chars, ^(PAN|CHERRY|BLOSSOM|SAKURA|BRIOCHE|CONCHA|BOLLO|MOCHI|PETAL|CROISSANT)-[A-Z0-9]+$)
 //   - toUid: string (required, must be in pairIds, != fromUid, 1..128 chars)
 //   - toName: string (required, 1..100 chars)
-//   - toCode: string (required, 6..20 chars, ^PAN-[A-Z0-9]+$)
+//   - toCode: string (required, 6..20 chars, ^(PAN|CHERRY|BLOSSOM|SAKURA|BRIOCHE|CONCHA|BOLLO|MOCHI|PETAL|CROISSANT)-[A-Z0-9]+$)
 //   - status: string (required, enum: 'pending' | 'accepted' | 'declined')
 //   - createdAt: timestamp (required, <= request.time)
 //   - updatedAt: timestamp (required, recent server timestamp)
@@ -36,12 +36,12 @@ rules_version = '2';
 // Fields:
 //   - sharedId: string (required, immutable, must equal {sharedId}, 1..128 chars)
 //   - ownerUid: string (required, immutable, must be in memberUids, 1..128 chars)
-//   - widgetType: string (required, immutable, enum: 'countdown' | 'habit' | 'water' | 'todo' | 'day_summary' | 'mood_quote')
+//   - widgetType: string (required, immutable, active shareable/group types: 'sleep' | 'memory_gallery' | 'group_mood' | 'group_note' | 'group_list' | 'group_goal' | 'group_ping' | 'group_question'; legacy compatible types: 'countdown' | 'habit' | 'water' | 'todo' | 'day_summary' | 'mood_quote')
 //   - title: string (required, 1..120 chars)
 //   - memberUids: list of UID strings (required, 1..50 items, contains ownerUid)
 //   - invitedUids: list of UID strings (required, 0..50 items)
 //   - memberNames: map<string, string> (required, <= 50 entries, keys subset of memberUids)
-//   - payloadJson: string (required, 2..32768 chars)
+//   - payloadJson: string (required, 2..262144 chars)
 //   - updatedByUid: string (required, 1..128 chars)
 //   - updatedByName: string (required, 1..100 chars)
 //   - createdAt: timestamp (required, immutable, <= request.time)
@@ -51,7 +51,7 @@ rules_version = '2';
 // Document ID: {inviteId} (canonical composite ID: "{sharedId}_{toUid}")
 // Fields:
 //   - sharedId: string (required, immutable, references existing shared_widgets/{sharedId}, 1..128 chars)
-//   - widgetType: string (required, immutable, enum: 'countdown' | 'habit' | 'water' | 'todo' | 'day_summary' | 'mood_quote')
+//   - widgetType: string (required, immutable, active shareable/group types: 'sleep' | 'memory_gallery' | 'group_mood' | 'group_note' | 'group_list' | 'group_goal' | 'group_ping' | 'group_question'; legacy compatible types: 'countdown' | 'habit' | 'water' | 'todo' | 'day_summary' | 'mood_quote')
 //   - widgetTitle: string (required, 1..120 chars)
 //   - fromUid: string (required, 1..128 chars)
 //   - fromName: string (required, 1..100 chars)
@@ -125,10 +125,10 @@ service cloud.firestore {
         email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
     }
 
-    // Validate friend code format (e.g., PAN-ABCDE)
+    // Validate friend code format (e.g., PAN-ABCDE, SAKURA-ABCDE, CROISSANT-ABCDE)
     function isValidFriendCode(code) {
       return validStringValue(code, 6, 20) &&
-        code.matches('^PAN-[A-Z0-9]+$');
+        code.matches('^(PAN|CHERRY|BLOSSOM|SAKURA|BRIOCHE|CONCHA|BOLLO|MOCHI|PETAL|CROISSANT)-[A-Z0-9]+$');
     }
 
     // Validate that a timestamp is recent (within the last 5 minutes and not future)
@@ -139,8 +139,21 @@ service cloud.firestore {
     }
 
     // Validate shareable widgetType enum values (from WidgetType in AllWidgetsModels.kt)
+    // Active shareable/group widget types: 'sleep', 'memory_gallery', 'group_mood', 'group_note', 'group_list', 'group_goal', 'group_ping', 'group_question'
+    // Legacy types kept for backwards compatibility with existing test documents:
+    // 'countdown', 'habit', 'water', 'todo', 'day_summary', 'mood_quote'
     function isValidShareableWidgetType(widgetType) {
       return widgetType in [
+        // Active shareable personal/group widget types
+        'sleep',
+        'memory_gallery',
+        'group_mood',
+        'group_note',
+        'group_list',
+        'group_goal',
+        'group_ping',
+        'group_question',
+        // Legacy types (backwards compatibility)
         'countdown',
         'habit',
         'water',
@@ -240,7 +253,7 @@ service cloud.firestore {
         data.memberNames is map &&
         data.memberNames.size() <= 50 &&
         data.memberNames.keys().hasOnly(data.memberUids) &&
-        validStringValue(data.payloadJson, 2, 32768) &&
+        validStringValue(data.payloadJson, 2, 262144) &&
         validStringValue(data.updatedByUid, 1, 128) &&
         validStringValue(data.updatedByName, 1, 100) &&
         data.createdAt is timestamp &&
@@ -292,7 +305,6 @@ service cloud.firestore {
       allow update: if isOwner(uid) &&
         uidNotModified() &&
         areImmutableFieldsUnchanged(['uid']) &&
-        (!('friendCode' in resource.data) || request.resource.data.friendCode == resource.data.friendCode) &&
         isValidUserProfile(request.resource.data, uid);
 
       allow delete: if false;

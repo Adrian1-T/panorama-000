@@ -35,16 +35,61 @@ object FirebaseSocialManager {
 
     fun currentUid(): String? = auth.currentUser?.uid
 
+    fun currentDisplayName(): String {
+        val user = auth.currentUser ?: return "Tú"
+        return user.displayName?.takeIf { it.isNotBlank() }
+            ?: user.email?.substringBefore("@")
+            ?: "Tú"
+    }
+
+    private val FRIEND_CODE_PREFIXES = listOf(
+        "PAN",
+        "CHERRY",
+        "BLOSSOM",
+        "SAKURA",
+        "BRIOCHE",
+        "CONCHA",
+        "BOLLO",
+        "MOCHI",
+        "PETAL",
+        "CROISSANT"
+    )
+
+    private const val FRIEND_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
     fun buildFriendCode(uid: String): String {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val digest = MessageDigest.getInstance("SHA-256").digest(uid.toByteArray())
+        val prefix = FRIEND_CODE_PREFIXES[(digest[0].toInt() and 0xFF) % FRIEND_CODE_PREFIXES.size]
         val code = buildString {
-            for (i in 0 until 5) {
+            for (i in 1..5) {
                 val b = digest[i].toInt() and 0xFF
-                append(alphabet[b % alphabet.length])
+                append(FRIEND_CODE_ALPHABET[b % FRIEND_CODE_ALPHABET.length])
             }
         }
-        return "PAN-$code"
+        return "$prefix-$code"
+    }
+
+    suspend fun rerollFriendCode(): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            val currentUser = auth.currentUser ?: error("Inicia sesión con Google primero")
+            val me = ensureUserProfile(currentUser)
+            val currentPrefix = me.friendCode.substringBefore("-")
+            val candidates = FRIEND_CODE_PREFIXES.filter { it != currentPrefix }.ifEmpty { FRIEND_CODE_PREFIXES }
+            val nextPrefix = candidates.random()
+            val suffix = buildString {
+                repeat(5) { append(FRIEND_CODE_ALPHABET.random()) }
+            }
+            val newCode = "$nextPrefix-$suffix"
+            db.collection("users").document(me.uid)
+                .update(
+                    mapOf(
+                        "friendCode" to newCode,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            newCode
+        }
     }
 
     suspend fun signInWithGoogle(activityContext: Context): Result<UserProfile> = runCatching {
@@ -242,9 +287,8 @@ object FirebaseSocialManager {
                     .get()
                     .await()
             } else {
-                val normalizedCode = cleaned.uppercase().let {
-                    if (it.startsWith("PAN-")) it else "PAN-$it"
-                }
+                val upper = cleaned.uppercase()
+                val normalizedCode = if ("-" in upper) upper else "PAN-$upper"
                 db.collection("users")
                     .whereEqualTo("friendCode", normalizedCode)
                     .limit(1)
@@ -316,7 +360,12 @@ object FirebaseSocialManager {
             val sharedRef = db.collection("shared_widgets").document()
             val sharedId = sharedRef.id
             val title = SharedPayloadCodec.displayTitle(type, state)
-            val payloadJson = SharedPayloadCodec.encodeFromState(type, state)
+            val payloadJson = SharedPayloadCodec.encodeFromState(
+                type = type,
+                state = state,
+                actorUid = me.uid,
+                actorName = me.displayName
+            )
 
             val docData = hashMapOf(
                 "sharedId" to sharedId,
@@ -437,12 +486,42 @@ object FirebaseSocialManager {
             ?.takeIf { it.isNotBlank() }
             ?: (currentUser.email?.substringBefore("@") ?: "Usuario")
         val title = SharedPayloadCodec.displayTitle(type, state)
-        val payloadJson = SharedPayloadCodec.encodeFromState(type, state)
 
         withContext(Dispatchers.IO) {
             runCatching {
-                db.collection("shared_widgets").document(sharedId)
-                    .update(
+                val docRef = db.collection("shared_widgets").document(sharedId)
+                if (type == WidgetType.GROUP_MOOD ||
+                    type == WidgetType.GROUP_NOTE ||
+                    type == WidgetType.GROUP_GOAL ||
+                    type == WidgetType.SLEEP ||
+                    type == WidgetType.MEMORY_GALLERY ||
+                    type == WidgetType.GROUP_PING ||
+                    type == WidgetType.GROUP_QUESTION
+                ) {
+                    db.runTransaction { tx ->
+                        val snap = tx.get(docRef)
+                        val existingJson = snap.getString("payloadJson") ?: "{}"
+                        val mergedJson = SharedPayloadCodec.mergeForConcurrentPush(
+                            type = type,
+                            existingPayloadJson = existingJson,
+                            incomingState = state,
+                            actorUid = currentUser.uid,
+                            actorName = name
+                        )
+                        tx.update(
+                            docRef,
+                            mapOf(
+                                "title" to title,
+                                "payloadJson" to mergedJson,
+                                "updatedByUid" to currentUser.uid,
+                                "updatedByName" to name,
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }.await()
+                } else {
+                    val payloadJson = SharedPayloadCodec.encodeFromState(type, state, currentUser.uid, name)
+                    docRef.update(
                         mapOf(
                             "title" to title,
                             "payloadJson" to payloadJson,
@@ -450,9 +529,44 @@ object FirebaseSocialManager {
                             "updatedByName" to name,
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
-                    )
-                    .await()
+                    ).await()
+                }
             }
+        }
+    }
+
+    suspend fun updateMyMoodInGroupDoc(
+        doc: SharedWidgetDoc,
+        moodId: String,
+        statusText: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val currentUser = auth.currentUser ?: error("Inicia sesión primero")
+            val name = currentDisplayName()
+            val decoded = SharedPayloadCodec.decodeGroupMood(doc, currentUser.uid)
+            val updated = decoded.copy(myMoodId = moodId, myStatusText = statusText)
+            val docRef = db.collection("shared_widgets").document(doc.sharedId)
+            db.runTransaction { tx ->
+                val snap = tx.get(docRef)
+                val existingJson = snap.getString("payloadJson") ?: doc.payloadJson
+                val mergedJson = SharedPayloadCodec.mergeForConcurrentPush(
+                    type = WidgetType.GROUP_MOOD,
+                    existingPayloadJson = existingJson,
+                    incomingState = AllWidgetsState(groupMood = updated),
+                    actorUid = currentUser.uid,
+                    actorName = name
+                )
+                tx.update(
+                    docRef,
+                    mapOf(
+                        "payloadJson" to mergedJson,
+                        "updatedByUid" to currentUser.uid,
+                        "updatedByName" to name,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }.await()
+            Unit
         }
     }
 
