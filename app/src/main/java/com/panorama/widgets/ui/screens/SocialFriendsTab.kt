@@ -216,6 +216,11 @@ fun SocialFriendsTab(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                        Text(
+                            text = "Al continuar, tu nombre, código de amigo y widgets compartidos se guardan de forma segura en Firebase. Puedes ver detalles en Ajustes > Privacidad.",
+                            fontSize = 11.sp,
+                            color = colors.onSurfaceVariant
+                        )
                     }
                 }
             }
